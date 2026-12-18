@@ -25,6 +25,22 @@ import json
 from typing import Any
 
 
+def _typed_key(value: Any) -> tuple[str, str, Any]:
+    """Encode non-JSON payloads without conflating bytes, paths and text."""
+    if isinstance(value, dict):
+        data: Any = sorted((_typed_key(k), _typed_key(v)) for k, v in value.items())
+    elif isinstance(value, (set, frozenset)):
+        data = sorted(_typed_key(item) for item in value)
+    elif isinstance(value, (tuple, list)):
+        data = [_typed_key(item) for item in value]
+    elif isinstance(value, (bytes, bytearray)):
+        data = value.hex()
+    else:
+        data = str(value)
+    cls = type(value)
+    return cls.__module__, cls.__qualname__, data
+
+
 class EventDeduplicator:
     """In-memory payload deduplication filter."""
 
@@ -33,7 +49,11 @@ class EventDeduplicator:
 
     def is_duplicate(self, payload: Any) -> bool:
         """Check if payload digest has already been observed."""
-        normalized = json.dumps(payload, sort_keys=True)
+        try:
+            normalized = json.dumps(payload, sort_keys=True)
+        except TypeError:
+            # Separate fallback keys from ordinary JSON, including lookalike lists.
+            normalized = "typed:" + json.dumps(_typed_key(payload))
         h = hashlib.sha256(normalized.encode()).hexdigest()
         if h in self._seen_hashes:
             return True
